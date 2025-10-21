@@ -1,0 +1,224 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Serverless Attendance & Mid-Day Meal Tracking System using AWS SAM
+
+Globals:
+  Function:
+    Runtime: python3.9
+    Timeout: 30
+    MemorySize: 256
+    Tracing: Active
+    Environment:
+      Variables:
+        STUDENTS_TABLE: Students
+        ATTENDANCE_TABLE: attendance2
+        MEAL_TABLE: mid-day-attendance
+        COMPLAINTS_TABLE: midday-meal-complaint
+        BUCKET_NAME: !Ref StudentImagesBucket
+        REKOGNITION_COLLECTION: school-collection
+        SNS_TOPIC_ARN: !Ref ComplaintSNSTopic
+
+Resources:
+
+  ###################################
+  # DynamoDB Tables
+  ###################################
+  StudentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: Students
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: studentId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: studentId
+          KeyType: HASH
+
+  AttendanceTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: attendance2
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: rekognitionId
+          AttributeType: S
+        - AttributeName: date
+          AttributeType: S
+      KeySchema:
+        - AttributeName: rekognitionId
+          KeyType: HASH
+        - AttributeName: date
+          KeyType: RANGE
+
+  MidDayMealAttendanceTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: mid-day-attendance
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: rekognitionId
+          AttributeType: S
+        - AttributeName: date
+          AttributeType: S
+      KeySchema:
+        - AttributeName: rekognitionId
+          KeyType: HASH
+        - AttributeName: date
+          KeyType: RANGE
+
+  ComplaintsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: midday-meal-complaint
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: schoolName
+          AttributeType: S
+        - AttributeName: dateOfComplaint
+          AttributeType: S
+      KeySchema:
+        - AttributeName: schoolName
+          KeyType: HASH
+        - AttributeName: dateOfComplaint
+          KeyType: RANGE
+
+  ###################################
+  # S3 Bucket
+
+  StudentImagesBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: student-images-bucket
+      AccessControl: Private
+
+  ###################################
+  # SNS Topic
+
+  ComplaintSNSTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: complaint-notification
+
+  ###################################
+  # Lambda Functions
+  ###################################
+
+  RegisterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: RegisterFunction
+      CodeUri: doc.source/
+      Handler: lambda_employee_registration.lambda_handler
+      Policies:
+        - AmazonDynamoDBFullAccess
+        - AmazonS3FullAccess
+        - RekognitionFullAccess
+      Events:
+        RegisterAPI:
+          Type: Api
+          Properties:
+            Path: /register
+            Method: post
+            RestApiId: !Ref AttendanceApi
+
+  MarkAttendanceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: MarkAttendanceFunction
+      CodeUri: doc.source/
+      Handler: mark_attendance.lambda_handler
+      Policies:
+        - AmazonDynamoDBFullAccess
+        - AmazonS3FullAccess
+        - RekognitionFullAccess
+      Events:
+        MarkAttendanceAPI:
+          Type: Api
+          Properties:
+            Path: /mark-attendance
+            Method: post
+            RestApiId: !Ref AttendanceApi
+
+  MidDayAttendanceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: MidDayAttendanceFunction
+      CodeUri: doc.source/
+      Handler: mid_day_attendance.lambda_handler
+      Policies:
+        - AmazonDynamoDBFullAccess
+        - AmazonS3FullAccess
+        - RekognitionFullAccess
+      Events:
+        MiddayAttendanceAPI:
+          Type: Api
+          Properties:
+            Path: /midday-attendance
+            Method: post
+            RestApiId: !Ref AttendanceApi
+
+  AnalyticsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: AnalyticsFunction
+      CodeUri: doc.source/
+      Handler: attendance_analytics.lambda_handler
+      Policies:
+        - AmazonDynamoDBFullAccess
+      Events:
+        AttendanceAnalyticsAPI:
+          Type: Api
+          Properties:
+            Path: /attendance-analytics
+            Method: get
+            RestApiId: !Ref AttendanceApi
+        MiddayAnalyticsAPI:
+          Type: Api
+          Properties:
+            Path: /midday-analytics
+            Method: get
+            RestApiId: !Ref AttendanceApi
+
+  ComplaintFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: ComplaintFunction
+      CodeUri: doc.source/
+      Handler: complaints.lambda_handler
+      Policies:
+        - AmazonDynamoDBFullAccess
+        - SNSPublishMessagePolicy:
+            TopicName: !Ref ComplaintSNSTopic
+      Events:
+        ComplaintAPI:
+          Type: Api
+          Properties:
+            Path: /midday-complaint-func
+            Method: post
+            RestApiId: !Ref AttendanceApi
+
+  ###################################
+  # API Gateway
+  ###################################
+  AttendanceApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: AttendanceAPI
+      StageName: dev
+      Cors:
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: "'*'"
+
+Outputs:
+  ApiUrl:
+    Description: API Gateway endpoint URL
+    Value: !Sub "https://${AttendanceApi}.execute-api.${AWS::Region}.amazonaws.com/dev"
+  BucketName:
+    Description: Student Images S3 Bucket
+    Value: !Ref StudentImagesBucket
+  ComplaintTopicArn:
+    Description: SNS Topic ARN for complaints
+    Value: !Ref ComplaintSNSTopic
